@@ -118,6 +118,24 @@ export async function listEntriesForDevice(deviceId: string): Promise<LocalEntry
   return rows.sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
 
+export async function deleteEntriesForDevice(deviceId: string): Promise<number> {
+  const database = await open();
+  const transaction = database.transaction('entries', 'readwrite');
+  const index = transaction.objectStore('entries').index('by_device');
+  const request = index.openKeyCursor(IDBKeyRange.only(deviceId));
+  let deleted = 0;
+  request.onsuccess = () => {
+    const cursor = request.result;
+    if (!cursor) return;
+    transaction.objectStore('entries').delete(cursor.primaryKey);
+    deleted += 1;
+    cursor.continue();
+  };
+  await txDone(transaction);
+  notify();
+  return deleted;
+}
+
 export async function findStudentsByLast4(last4: string): Promise<Student[]> {
   const database = await open();
   const store = database.transaction('students').objectStore('students');

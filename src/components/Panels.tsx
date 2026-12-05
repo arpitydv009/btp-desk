@@ -3,7 +3,7 @@ import type { LocalEntry } from '../lib/types';
 /** Left panel: entries saved on this device but not yet confirmed by Supabase. */
 export function PendingPanel({ entries, onRetry }: { entries: LocalEntry[]; onRetry: () => void }) {
   const list = entries.filter((e) => e.sync_status !== 'synced');
-  const hasFailed = list.some((e) => e.sync_status === 'failed');
+  const hasFailed = list.some((e) => e.sync_status === 'failed' || e.sync_status === 'roster_required');
   return (
     <section className="panel" aria-label="Pending entries">
       <header>
@@ -17,7 +17,9 @@ export function PendingPanel({ entries, onRetry }: { entries: LocalEntry[]; onRe
           {list.map((e) => (
             <li key={e.entry_id} title={e.error ?? undefined}>
               <span className="roll">{e.last4}</span>
-              <span className={`chip ${e.sync_status}`}>{e.sync_status === 'failed' ? 'Failed' : 'Pending'}</span>
+              <span className={`chip ${e.sync_status}`}>
+                {e.sync_status === 'roster_required' ? 'Roster required' : e.sync_status === 'failed' ? 'Failed' : 'Pending'}
+              </span>
             </li>
           ))}
         </ul>

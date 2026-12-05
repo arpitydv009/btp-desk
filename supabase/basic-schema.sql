@@ -60,6 +60,53 @@ grant usage on schema public to anon, authenticated;
 grant select on public.students, public.photographers to anon, authenticated;
 revoke all on public.entries from anon, authenticated;
 
+create or replace function public.lookup_student(p_last4 text)
+returns table (
+  student_id uuid,
+  roll_number text,
+  last4 text,
+  student_name text,
+  email text,
+  branch text,
+  local_only boolean
+)
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select s.student_id,
+         s.roll_number,
+         s.last4,
+         s.name,
+         s.extra->>'email',
+         s.branch,
+         false
+  from public.students s
+  where s.last4 = p_last4
+  order by s.roll_number;
+$$;
+
+create or replace function public.get_photographers()
+returns table (
+  photographer_id uuid,
+  photographer_name text
+)
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select p.photographer_id, p.photographer_name
+  from public.photographers p
+  order by p.photographer_name;
+$$;
+
+revoke all on function public.lookup_student(text) from public, anon, authenticated;
+grant execute on function public.lookup_student(text) to anon, authenticated;
+revoke all on function public.get_photographers() from public, anon, authenticated;
+grant execute on function public.get_photographers() to anon, authenticated;
+
 create or replace function public.submit_entry(
   p_entry_id          uuid,
   p_student_id        uuid,

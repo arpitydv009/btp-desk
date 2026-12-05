@@ -1,9 +1,10 @@
 -- BTP Desk migration 002: "Custom +" entries.
--- Run this once in Supabase -> SQL Editor if you ALREADY ran an older schema.sql.
--- (Fresh installs: schema.sql already contains all of this; do not run both.)
+-- Run this after supabase/schema.sql for the authenticated custom-entry workflow.
+-- Public desk deployments should use migration 003 instead; custom entries stay
+-- local until the student is present in the roster.
 --
--- A custom entry is for a student whose name/roll number is not in the imported list.
--- The desk creates the student record when the entry syncs, so it also works offline.
+-- Adds custom-student support to the authenticated workflow. The public desk
+-- workflow intentionally keeps custom entries local until the student is rostered.
 
 alter table public.students
   add column if not exists is_custom boolean not null default false;
@@ -108,8 +109,22 @@ select
   s.roll_number,
   s.name,
   coalesce((array_agg(e.branch order by e.created_at desc) filter (where e.entry_id is not null))[1], s.branch) as branch,
-  string_agg(e.photo_ids_raw, ', ' order by e.created_at) as photo_ids,
-  string_agg(distinct p.photographer_name, ', ') as photographers,
+  coalesce((
+    select string_agg(id::text, ', ' order by id)
+    from (
+      select distinct unnest(e2.photo_ids) as id
+      from public.entries e2
+      where e2.student_id = s.student_id
+        and e2.status = 'active'
+    ) unique_ids
+  ), '') as photo_ids,
+  coalesce((
+    select string_agg(distinct p2.photographer_name, ', ' order by p2.photographer_name)
+    from public.entries e2
+    join public.photographers p2 on p2.photographer_id = e2.photographer_id
+    where e2.student_id = s.student_id
+      and e2.status = 'active'
+  ), '') as photographers,
   count(e.entry_id) as active_entries,
   s.is_custom
 from public.students s

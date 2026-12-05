@@ -19,6 +19,53 @@ grant select on public.photographers to anon;
 
 revoke all on public.entries from anon;
 
+create or replace function public.lookup_student(p_last4 text)
+returns table (
+  student_id uuid,
+  roll_number text,
+  last4 text,
+  student_name text,
+  email text,
+  branch text,
+  local_only boolean
+)
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select s.student_id,
+         s.roll_number,
+         s.last4,
+         s.name,
+         s.extra->>'email',
+         s.branch,
+         false
+  from public.students s
+  where s.last4 = p_last4
+  order by s.roll_number;
+$$;
+
+create or replace function public.get_photographers()
+returns table (
+  photographer_id uuid,
+  photographer_name text
+)
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select p.photographer_id, p.photographer_name
+  from public.photographers p
+  order by p.photographer_name;
+$$;
+
+revoke all on function public.lookup_student(text) from public, anon, authenticated;
+grant execute on function public.lookup_student(text) to anon, authenticated;
+revoke all on function public.get_photographers() from public, anon, authenticated;
+grant execute on function public.get_photographers() to anon, authenticated;
+
 create or replace function public.submit_entry(
   p_entry_id          uuid,
   p_student_id        uuid,
@@ -107,3 +154,33 @@ revoke all on function public.submit_entry(uuid, uuid, uuid, text, text, int[], 
   from public, anon, authenticated;
 grant execute on function public.submit_entry(uuid, uuid, uuid, text, text, int[], text, text, timestamptz)
   to anon, authenticated;
+
+-- The matching-team view should show each active photo ID once, even if the
+-- same ID appears in more than one entry for the student.
+create or replace view public.student_photo_summary
+with (security_invoker = true) as
+select
+  s.roll_number,
+  s.name,
+  coalesce((array_agg(e.branch order by e.created_at desc) filter (where e.entry_id is not null))[1], s.branch) as branch,
+  coalesce((
+    select string_agg(id::text, ', ' order by id)
+    from (
+      select distinct unnest(e2.photo_ids) as id
+      from public.entries e2
+      where e2.student_id = s.student_id
+        and e2.status = 'active'
+    ) unique_ids
+  ), '') as photo_ids,
+  coalesce((
+    select string_agg(distinct p2.photographer_name, ', ' order by p2.photographer_name)
+    from public.entries e2
+    join public.photographers p2 on p2.photographer_id = e2.photographer_id
+    where e2.student_id = s.student_id
+      and e2.status = 'active'
+  ), '') as photographers,
+  count(e.entry_id) as active_entries
+from public.students s
+left join public.entries e on e.student_id = s.student_id and e.status = 'active'
+left join public.photographers p on p.photographer_id = e.photographer_id
+group by s.student_id;

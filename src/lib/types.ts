@@ -1,4 +1,4 @@
-export type SyncStatus = 'pending' | 'synced' | 'failed';
+export type SyncStatus = 'pending' | 'synced' | 'failed' | 'roster_required';
 
 export interface Student {
   student_id: string;
