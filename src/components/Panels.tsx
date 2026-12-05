@@ -12,9 +12,7 @@ export function PendingPanel({ entries, onRetry }: { entries: LocalEntry[]; onRe
           <button type="button" className="mini" onClick={onRetry}>Retry</button>
         )}
       </header>
-      {list.length === 0 ? (
-        <p className="empty">Nothing waiting</p>
-      ) : (
+      {list.length > 0 && (
         <ul>
           {list.map((e) => (
             <li key={e.entry_id} title={e.error ?? undefined}>
@@ -36,9 +34,7 @@ export function SyncedPanel({ entries }: { entries: LocalEntry[] }) {
       <header>
         <h2>SYNCED <span className="count">{list.length}</span></h2>
       </header>
-      {list.length === 0 ? (
-        <p className="empty">Nothing synced yet</p>
-      ) : (
+      {list.length > 0 && (
         <ul>
           {list.slice(0, 50).map((e) => (
             <li key={e.entry_id}>
