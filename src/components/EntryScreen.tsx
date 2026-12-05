@@ -330,7 +330,6 @@ export default function EntryScreen() {
       setDigits('');
       setIdsText('');
       clearStudent();
-      setPhotographerId('');
       setMessage(null);
       digitsRef.current?.focus();
       void syncPending(deviceId).catch((error: unknown) => {
