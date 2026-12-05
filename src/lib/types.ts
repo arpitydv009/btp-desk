@@ -4,7 +4,10 @@ export interface Student {
   student_id: string;
   roll_number: string;
   last4: string;
+  student_name: string;
+  email: string | null;
   branch: string | null;
+  local_only?: boolean;
 }
 
 export interface Photographer {
@@ -24,6 +27,7 @@ export interface LocalEntry {
   branch: string;
   photo_ids: number[];
   photo_ids_raw: string;
+  is_custom?: boolean;
   created_at: string;
   sync_status: SyncStatus;
   synced_at: string | null;

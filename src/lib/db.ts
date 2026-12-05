@@ -2,120 +2,156 @@
 import type { LocalEntry, Photographer, Student } from './types';
 
 const DB_NAME = 'btp-desk';
+const DB_VERSION = 3;
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
 function open(): Promise<IDBDatabase> {
   if (!dbPromise) {
-    dbPromise = new Promise((resolve, reject) => {
+    dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
       const req = indexedDB.open(DB_NAME, DB_VERSION);
-        const db = req.result;
-          db.createObjectStore('photographers', { keyPath: 'photographer_id' });
+      req.onupgradeneeded = (event) => {
+        const database = req.result;
+        const transaction = req.transaction;
+        if (!transaction) {
+          reject(new Error('Could not upgrade the local database'));
+          return;
+        }
+
+        const entries = database.objectStoreNames.contains('entries')
+          ? transaction.objectStore('entries')
+          : database.createObjectStore('entries', { keyPath: 'entry_id' });
+        if (!entries.indexNames.contains('by_device')) entries.createIndex('by_device', 'device_id');
+        if (!entries.indexNames.contains('by_student')) entries.createIndex('by_student', 'student_id');
+
+        const students = database.objectStoreNames.contains('students')
+          ? transaction.objectStore('students')
+          : database.createObjectStore('students', { keyPath: 'student_id' });
+        if (!students.indexNames.contains('by_last4')) students.createIndex('by_last4', 'last4');
+
+        if (!database.objectStoreNames.contains('photographers')) {
+          database.createObjectStore('photographers', { keyPath: 'photographer_id' });
+        }
+
+        if (eventOldStudentSchema((event as IDBVersionChangeEvent).oldVersion, database.version)) {
+          const cursorRequest = students.openCursor();
+          cursorRequest.onsuccess = () => {
+            const cursor = cursorRequest.result;
+            if (!cursor) return;
+            const student = cursor.value as Student & { name?: string };
+            if (!student.student_name && student.name) {
+              const { name, ...rest } = student;
+              cursor.update({ ...rest, student_name: name });
+            }
+            cursor.continue();
+          };
+        }
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
+      req.onsuccess = () => {
+        req.result.onversionchange = () => req.result.close();
+        resolve(req.result);
+      };
+      req.onerror = () => reject(req.error ?? new Error('Could not open the local database'));
+      req.onblocked = () => reject(new Error('Close other BTP Desk tabs to update local storage'));
+    }).catch((error: unknown) => {
+      dbPromise = null;
+      throw error;
     });
   }
-  return dbPromise;
+  return dbPromise!;
 }
 
-function reqP<T>(r: IDBRequest<T>): Promise<T> {
+function eventOldStudentSchema(oldVersion: number, newVersion: number): boolean {
+  return oldVersion > 0 && oldVersion < newVersion;
+}
+
+function reqP<T>(request: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
-    r.onsuccess = () => resolve(r.result);
-    r.onerror = () => reject(r.error);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error ?? new Error('Local database request failed'));
   });
 }
 
-/** Resolves only when the transaction has been committed to disk. */
-function txDone(t: IDBTransaction): Promise<void> {
+function txDone(transaction: IDBTransaction): Promise<void> {
   return new Promise((resolve, reject) => {
-    t.oncomplete = () => resolve();
-    t.onerror = () => reject(t.error);
-    t.onabort = () => reject(t.error ?? new Error('Local write was aborted'));
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error ?? new Error('Local database transaction failed'));
+    transaction.onabort = () => reject(transaction.error ?? new Error('Local database write was aborted'));
   });
 }
 
-// ---- change notifications (this tab + other tabs on the same device) -------
 const listeners = new Set<() => void>();
 const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('btp-desk') : null;
-channel?.addEventListener('message', () => listeners.forEach((l) => l()));
+channel?.addEventListener('message', () => listeners.forEach((listener) => listener()));
 
 function notify() {
-  listeners.forEach((l) => l());
+  listeners.forEach((listener) => listener());
   channel?.postMessage('changed');
 }
 
-export function subscribe(fn: () => void): () => void {
-  listeners.add(fn);
-  return () => {
-    listeners.delete(fn);
-  };
+export function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
 }
 
-// ---- entries ---------------------------------------------------------------
-
-/**
- * Saves a new entry. The returned promise resolves only after the browser confirms the
- * write is committed, so callers may show "saved" strictly after it resolves.
- */
 export async function saveEntryLocal(entry: LocalEntry): Promise<void> {
-  const db = await open();
-  const t = db.transaction('entries', 'readwrite', { durability: 'strict' });
-  t.objectStore('entries').add(entry); // add (not put): never overwrites an existing entry
-  await txDone(t);
+  const database = await open();
+  const transaction = database.transaction('entries', 'readwrite', { durability: 'strict' });
+  transaction.objectStore('entries').add(entry);
+  await txDone(transaction);
   notify();
 }
 
 export async function updateEntry(entryId: string, patch: Partial<LocalEntry>): Promise<void> {
-  const db = await open();
-  const t = db.transaction('entries', 'readwrite', { durability: 'strict' });
-  const store = t.objectStore('entries');
-  const current = (await reqP(store.get(entryId))) as LocalEntry | undefined;
+  const database = await open();
+  const transaction = database.transaction('entries', 'readwrite', { durability: 'strict' });
+  const store = transaction.objectStore('entries');
+  const current = await reqP(store.get(entryId)) as LocalEntry | undefined;
   if (current) store.put({ ...current, ...patch });
-  await txDone(t);
+  await txDone(transaction);
   notify();
 }
 
-  const db = await open();
-  const rows = (await reqP(
-  )) as LocalEntry[];
-  return rows.sort((a, b) => (a.created_at < b.created_at ? 1 : -1)); // newest first
-}
-
-// ---- students and photographers (cached copies of the cloud tables) -------
-
-export async function replaceStudents(students: Student[]): Promise<void> {
-  const db = await open();
-  const t = db.transaction('students', 'readwrite');
-  const store = t.objectStore('students');
-  store.clear();
-  for (const s of students) store.put(s);
-  await txDone(t);
+export async function listEntriesForDevice(deviceId: string): Promise<LocalEntry[]> {
+  const database = await open();
+  const rows = await reqP(database.transaction('entries').objectStore('entries').index('by_device').getAll(IDBKeyRange.only(deviceId))) as LocalEntry[];
+  return rows.sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
 
 export async function findStudentsByLast4(last4: string): Promise<Student[]> {
-  const db = await open();
-  return (await reqP(
-    db.transaction('students').objectStore('students').index('by_last4').getAll(IDBKeyRange.only(last4)),
-  )) as Student[];
+  const database = await open();
+  const store = database.transaction('students').objectStore('students');
+  const students = await reqP(store.index('by_last4').getAll(IDBKeyRange.only(last4))) as Student[];
+  return students;
 }
 
-export async function countStudents(): Promise<number> {
-  const db = await open();
-  return reqP(db.transaction('students').objectStore('students').count());
+export async function putStudent(student: Student): Promise<void> {
+  const database = await open();
+  const transaction = database.transaction('students', 'readwrite');
+  transaction.objectStore('students').put(student);
+  await txDone(transaction);
 }
 
-export async function replacePhotographers(list: Photographer[]): Promise<void> {
-  const db = await open();
-  const t = db.transaction('photographers', 'readwrite');
-  const store = t.objectStore('photographers');
+export async function replaceStudents(students: Student[]): Promise<void> {
+  const database = await open();
+  const transaction = database.transaction('students', 'readwrite');
+  const store = transaction.objectStore('students');
   store.clear();
-  for (const p of list) store.put(p);
-  await txDone(t);
+  for (const student of students) store.put(student);
+  await txDone(transaction);
+}
+
+export async function replacePhotographers(photographers: Photographer[]): Promise<void> {
+  const database = await open();
+  const transaction = database.transaction('photographers', 'readwrite');
+  const store = transaction.objectStore('photographers');
+  store.clear();
+  for (const photographer of photographers) store.put(photographer);
+  await txDone(transaction);
 }
 
 export async function getPhotographers(): Promise<Photographer[]> {
-  const db = await open();
-  const rows = (await reqP(db.transaction('photographers').objectStore('photographers').getAll())) as Photographer[];
-  return rows.sort((a, b) => a.photographer_name.localeCompare(b.photographer_name));
+  const database = await open();
+  const photographers = await reqP(database.transaction('photographers').objectStore('photographers').getAll()) as Photographer[];
+  return photographers.sort((a, b) => a.photographer_name.localeCompare(b.photographer_name));
 }
