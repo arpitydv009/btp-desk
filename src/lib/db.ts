@@ -2,7 +2,6 @@
 import type { LocalEntry, Photographer, Student } from './types';
 
 const DB_NAME = 'btp-desk';
-const DB_VERSION = 1;
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -10,14 +9,8 @@ function open(): Promise<IDBDatabase> {
   if (!dbPromise) {
     dbPromise = new Promise((resolve, reject) => {
       const req = indexedDB.open(DB_NAME, DB_VERSION);
-      req.onupgradeneeded = () => {
         const db = req.result;
-        const entries = db.createObjectStore('entries', { keyPath: 'entry_id' });
-        entries.createIndex('by_user', 'user_id');
-        entries.createIndex('by_student', 'student_id');
-        const students = db.createObjectStore('students', { keyPath: 'student_id' });
-        students.createIndex('by_last4', 'last4');
-        db.createObjectStore('photographers', { keyPath: 'photographer_id' });
+          db.createObjectStore('photographers', { keyPath: 'photographer_id' });
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
@@ -83,20 +76,10 @@ export async function updateEntry(entryId: string, patch: Partial<LocalEntry>): 
   notify();
 }
 
-export async function listEntriesForUser(userId: string): Promise<LocalEntry[]> {
   const db = await open();
   const rows = (await reqP(
-    db.transaction('entries').objectStore('entries').index('by_user').getAll(IDBKeyRange.only(userId)),
   )) as LocalEntry[];
   return rows.sort((a, b) => (a.created_at < b.created_at ? 1 : -1)); // newest first
-}
-
-export async function listEntriesForStudent(studentId: string, userId: string): Promise<LocalEntry[]> {
-  const db = await open();
-  const rows = (await reqP(
-    db.transaction('entries').objectStore('entries').index('by_student').getAll(IDBKeyRange.only(studentId)),
-  )) as LocalEntry[];
-  return rows.filter((e) => e.user_id === userId).sort((a, b) => (a.created_at < b.created_at ? -1 : 1));
 }
 
 // ---- students and photographers (cached copies of the cloud tables) -------

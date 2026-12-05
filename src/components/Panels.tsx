@@ -19,7 +19,6 @@ export function PendingPanel({ entries, onRetry }: { entries: LocalEntry[]; onRe
           {list.map((e) => (
             <li key={e.entry_id} title={e.error ?? undefined}>
               <span className="roll">{e.last4}</span>
-              <span className="ids">{e.photo_ids_raw}</span>
               <span className={`chip ${e.sync_status}`}>{e.sync_status === 'failed' ? 'Failed' : 'Pending'}</span>
             </li>
           ))}
@@ -44,7 +43,6 @@ export function SyncedPanel({ entries }: { entries: LocalEntry[] }) {
           {list.slice(0, 50).map((e) => (
             <li key={e.entry_id}>
               <span className="roll">{e.last4}</span>
-              <span className="ids">{e.photo_ids_raw}</span>
               <span className="chip synced">Synced</span>
             </li>
           ))}

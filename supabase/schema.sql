@@ -1,7 +1,3 @@
--- BTP Desk: Supabase schema
--- Run once in Supabase Dashboard -> SQL Editor.
--- Safe to read top to bottom; it is NOT written to be re-run on a populated database.
-
 create extension if not exists pgcrypto;
 
 -- ---------------------------------------------------------------------------
@@ -159,7 +155,6 @@ create or replace function public.submit_entry(
   p_photo_ids         int[],
   p_photo_ids_raw     text,
   p_kind              text,
-  p_created_at_client timestamptz
 )
 returns uuid
 language plpgsql
@@ -167,7 +162,7 @@ security definer
 set search_path = public
 as $$
 declare
-  v_uid uuid := auth.uid();
+  v_uid     uuid := auth.uid();
 begin
   if v_uid is null or not exists (select 1 from public.profiles where user_id = v_uid) then
     raise exception 'not authenticated';
@@ -176,7 +171,7 @@ begin
     raise exception 'invalid kind %', p_kind;
   end if;
 
-  perform pg_advisory_xact_lock(hashtext(p_student_id::text));
+    perform pg_advisory_xact_lock(hashtext(p_student_id::text));
 
   -- Idempotency: already stored => nothing to do.
   if exists (select 1 from public.entries where entry_id = p_entry_id) then
@@ -194,14 +189,12 @@ begin
     entry_id, student_id, photographer_id, user_id, device_id, branch,
     photo_ids, photo_ids_raw, kind, status, created_at_client
   ) values (
-    p_entry_id, p_student_id, p_photographer_id, v_uid, p_device_id, p_branch,
     p_photo_ids, p_photo_ids_raw, p_kind, 'active', p_created_at_client
   );
 
   if p_kind = 'retake' then
     update public.entries
        set status = 'superseded', superseded_by = p_entry_id
-     where student_id = p_student_id
        and status = 'active'
        and entry_id <> p_entry_id
        and created_at_client <= p_created_at_client;
@@ -268,10 +261,8 @@ as $$
    order by e.created_at;
 $$;
 
-revoke all on function public.submit_entry(uuid, uuid, uuid, text, text, text, int[], text, text, timestamptz) from public, anon;
 revoke all on function public.heartbeat(text, text, int, int, timestamptz) from public, anon;
 revoke all on function public.get_student_entries(uuid) from public, anon;
-grant execute on function public.submit_entry(uuid, uuid, uuid, text, text, text, int[], text, text, timestamptz) to authenticated;
 grant execute on function public.heartbeat(text, text, int, int, timestamptz) to authenticated;
 grant execute on function public.get_student_entries(uuid) to authenticated;
 
@@ -280,7 +271,6 @@ grant execute on function public.get_student_entries(uuid) to authenticated;
 -- Re-entries are appended, retakes replace what they superseded.
 -- Query it as an admin (RLS applies), e.g. select * from student_photo_summary;
 -- ---------------------------------------------------------------------------
-create view public.student_photo_summary
 with (security_invoker = true) as
 select
   s.roll_number,
@@ -288,7 +278,6 @@ select
   coalesce((array_agg(e.branch order by e.created_at desc) filter (where e.entry_id is not null))[1], s.branch) as branch,
   string_agg(e.photo_ids_raw, ', ' order by e.created_at) as photo_ids,
   string_agg(distinct p.photographer_name, ', ') as photographers,
-  count(e.entry_id) as active_entries
 from public.students s
 left join public.entries e on e.student_id = s.student_id and e.status = 'active'
 left join public.photographers p on p.photographer_id = e.photographer_id
@@ -302,6 +291,4 @@ group by s.student_id;
 --       update public.profiles set role = 'admin'
 --        where user_id = (select id from auth.users where email = 'you@example.com');
 --  3. Add photographers, e.g.:
---       insert into public.photographers (photographer_name, camera_code, is_default)
---       values ('Karan S.', 'ABC', true), ('Photographer 2', 'XYZ', false);
 -- ---------------------------------------------------------------------------

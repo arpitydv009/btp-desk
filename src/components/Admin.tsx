@@ -20,7 +20,6 @@ interface AdminEntry {
   created_at: string;
   device_id: string;
   user_id: string;
-  students: { name: string; roll_number: string } | null;
   photographers: { photographer_name: string } | null;
   profiles: { display_name: string } | null;
 }
@@ -52,7 +51,6 @@ export default function Admin() {
       supabase
         .from('entries')
         .select(
-          'entry_id, photo_ids_raw, branch, kind, status, created_at, device_id, user_id, students(name, roll_number), photographers(photographer_name), profiles(display_name)',
         )
         .order('created_at', { ascending: false })
         .limit(300),
@@ -169,7 +167,6 @@ export default function Admin() {
               {visible.map((e) => (
                 <tr key={e.entry_id} className={e.status === 'superseded' ? 'dim' : ''}>
                   <td>{fmt(e.created_at)}</td>
-                  <td>{e.students ? `${e.students.name} (${e.students.roll_number})` : '–'}</td>
                   <td>{e.branch ?? '–'}</td>
                   <td className="mono">{e.photo_ids_raw}</td>
                   <td>{e.photographers?.photographer_name ?? '–'}</td>

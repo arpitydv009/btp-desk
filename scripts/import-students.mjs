@@ -1,10 +1,5 @@
-// Imports the student Excel file into Supabase.
 //
-//   node scripts/import-students.mjs students.xlsx --inspect     show sheets, headers, sample rows
-//   node scripts/import-students.mjs students.xlsx               dry run: validate and report only
-//   node scripts/import-students.mjs students.xlsx --apply       write to Supabase
 //
-// Options:  --sheet="Sheet name"  --roll="Header"  --name="Header"  --branch="Header"
 //           --skip-invalid   with --apply, import the valid rows even if some rows have problems
 //
 // Needs env vars SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY. The service-role key must only ever be
@@ -25,12 +20,11 @@ const opt = (name) => {
 };
 
 if (!file) {
-  console.error('Usage: node scripts/import-students.mjs <file.xlsx> [--inspect] [--apply]');
   process.exit(1);
 }
 
 const wb = new ExcelJS.Workbook();
-await wb.xlsx.readFile(file);
+  await wb.xlsx.readFile(file);
 
 const clean = (v) => String(v ?? '').replace(/\s+/g, ' ').trim();
 
@@ -75,7 +69,6 @@ if (rollCol < 1 || nameCol < 1) {
   console.error('Pass them explicitly, e.g. --roll="University Roll No" --name="Student Name"');
   process.exit(1);
 }
-console.log(`Sheet "${ws.name}" | roll = "${headers[rollCol]}" | name = "${headers[nameCol]}" | branch = ${branchCol > 0 ? `"${headers[branchCol]}"` : '(none)'}`);
 
 // ---- validate --------------------------------------------------------------
 const rows = [];
@@ -88,7 +81,6 @@ for (let r = noHeader ? 1 : 2; r <= ws.rowCount; r++) {
   const row = ws.getRow(r);
   const roll = clean(row.getCell(rollCol).text).toUpperCase().replace(/\s+/g, '');
   const name = clean(row.getCell(nameCol).text);
-  const branch = branchCol > 0 ? clean(row.getCell(branchCol).text) : '';
   if (!roll && !name) continue; // fully blank row
 
   const where = `row ${r}`;
@@ -98,33 +90,16 @@ for (let r = noHeader ? 1 : 2; r <= ws.rowCount; r++) {
   if (seenRoll.has(roll)) { problems.push({ row: r, issue: `duplicate roll number (also ${seenRoll.get(roll)})`, roll, name }); continue; }
   const last4 = roll.slice(-4);
   seenRoll.set(roll, where);
-  // Shared last-4 codes are allowed (the desk asks the operator to pick); they are only reported.
-  if (!seenLast4.has(last4)) seenLast4.set(last4, []);
-  seenLast4.get(last4).push(`${roll} ${name}`);
 
-  const extra = {};
-  headers.forEach((h, i) => {
-    if (!h || i === rollCol || i === nameCol || i === branchCol) return;
-    const v = clean(row.getCell(i).text);
-    if (v) extra[h] = v;
-  });
-  rows.push({ roll_number: roll, name, branch: branch || null, extra, oddFormat: !PATTERN.test(roll) });
 }
 
 const odd = rows.filter((r) => r.oddFormat);
 console.log(`\nValid rows: ${rows.length}`);
 console.log(`Rows with problems (will NOT be imported): ${problems.length}`);
 for (const p of problems) console.log(`  - ${JSON.stringify(p)}`);
-const ambiguous = [...seenLast4].filter(([, v]) => v.length > 1);
-if (ambiguous.length) {
-  console.log(`Last-4 codes shared by more than one student (imported; the desk will ask the operator to pick): ${ambiguous.length}`);
-  for (const [k, v] of ambiguous.slice(0, 20)) console.log(`  - ${k}: ${v.join('  |  ')}`);
-}
 if (odd.length) {
   console.log(`Roll numbers not in the usual YYYYXXXNNNN shape (imported, but check them): ${odd.length}`);
-  for (const o of odd.slice(0, 20)) console.log(`  - ${o.roll_number}  ${o.name}`);
 }
-writeFileSync('import-report.json', JSON.stringify({ valid: rows.length, problems, sharedLast4: Object.fromEntries(ambiguous), oddFormat: odd.map((o) => o.roll_number) }, null, 2));
 console.log('Full report written to import-report.json');
 
 if (!flag('apply')) {
@@ -145,7 +120,6 @@ if (!url || !key) {
 }
 const supabase = createClient(url, key, { auth: { persistSession: false } });
 
-const payload = rows.map(({ roll_number, name, branch, extra }) => ({ roll_number, name, branch, extra }));
 let done = 0;
 for (let i = 0; i < payload.length; i += 500) {
   const chunk = payload.slice(i, i + 500);
