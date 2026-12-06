@@ -57,7 +57,10 @@ a { color: var(--accent); }
 .badge { width: 26px; height: 26px; border-radius: 50%; background: var(--raised); color: var(--text); font-size: 13px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
 .badge.active { background: var(--accent); color: var(--on-accent); }
 
-.digits { width: 100%; height: 112px; padding: 0 24px; font-family: 'JetBrains Mono', monospace; font-weight: 700; font-size: 60px; letter-spacing: 0.3em; color: #fff; background: var(--surface); border: 3px solid var(--accent); border-radius: 16px; }
+.digits-row { display: flex; align-items: stretch; gap: 12px; width: 100%; }
+.digits { flex: 1; min-width: 0; width: auto; height: 112px; padding: 0 24px; font-family: 'JetBrains Mono', monospace; font-weight: 700; font-size: 60px; letter-spacing: 0.3em; color: #fff; background: var(--surface); border: 3px solid var(--accent); border-radius: 16px; }
+.digits-enter { flex: 0 0 112px; min-height: 112px; padding: 0 12px; color: var(--on-accent); background: var(--accent); border: 0; border-radius: 16px; font-size: 16px; font-weight: 700; cursor: pointer; }
+.digits-enter:hover { filter: brightness(1.08); }
 .ids-input { width: 100%; height: 70px; padding: 0 24px; font-family: 'JetBrains Mono', monospace; font-weight: 500; font-size: 26px; color: var(--text); background: var(--surface); border: 2px solid var(--raised); border-radius: 14px; }
 .ids-input::placeholder { color: #737373; }
 .ids-input:focus { border-color: var(--accent); }
@@ -178,4 +181,7 @@ tr.dim td { opacity: 0.6; }
   .custom-dialog-head h2 { font-size: 19px; }
   .custom-dialog .dialog-actions { flex-direction: column-reverse; }
   .custom-dialog .dialog-actions button { width: 100%; }
+  .digits-row { gap: 8px; }
+  .digits { height: 88px; padding: 0 14px; font-size: 46px; }
+  .digits-enter { flex-basis: 82px; min-height: 88px; padding: 0 6px; font-size: 14px; }
 }

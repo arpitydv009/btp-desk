@@ -270,6 +270,12 @@ export default function EntryScreen() {
     }
   }
 
+  function advanceDigits() {
+    const selectedStudent = selectedStudentRef.current;
+    if (selectedStudent && digitsRef.current?.value === getRollLast4(selectedStudent)) idsRef.current?.focus();
+    else void lookup();
+  }
+
   function onDigitsKey(e: KeyboardEvent<HTMLInputElement>) {
     if (candidates.length > 0 && /^[1-9]$/.test(e.key)) {
       const pick = candidates[Number(e.key) - 1];
@@ -282,9 +288,7 @@ export default function EntryScreen() {
     if (e.key !== 'Enter') return;
     e.preventDefault();
     if (e.repeat) return;
-    const selectedStudent = selectedStudentRef.current;
-    if (selectedStudent && digitsRef.current?.value === getRollLast4(selectedStudent)) idsRef.current?.focus();
-    else void lookup();
+    advanceDigits();
   }
 
   // ---- submit: local first, cloud second ----
@@ -447,18 +451,23 @@ export default function EntryScreen() {
             <span className={`badge ${lookedUp ? '' : 'active'}`}>1</span>
             <label htmlFor="digits" className={`label ${lookedUp ? '' : 'gold'}`}>LAST 4 DIGITS</label>
           </div>
-          <input
-            id="digits"
-            ref={digitsRef}
-            className="digits"
-            inputMode="numeric"
-            autoComplete="off"
-            autoFocus
-            maxLength={4}
-            value={digits}
-            onChange={onDigitsChange}
-            onKeyDown={onDigitsKey}
-          />
+          <div className="digits-row">
+            <input
+              id="digits"
+              ref={digitsRef}
+              className="digits"
+              inputMode="numeric"
+              autoComplete="off"
+              autoFocus
+              maxLength={4}
+              value={digits}
+              onChange={onDigitsChange}
+              onKeyDown={onDigitsKey}
+            />
+            <button type="button" className="digits-enter" onClick={advanceDigits}>
+              Search
+            </button>
+          </div>
           {candidates.length > 0 && (
             <div className="choose" role="group" aria-label="Pick the student">
               <span className="choose-title">More than one student ends in {digits}. Press the number or click.</span>
@@ -594,19 +603,13 @@ export default function EntryScreen() {
                 <input
                   ref={customBranchRef}
                   className="plain"
-                  list="custom-branch-options"
                   autoComplete="off"
                   maxLength={200}
                   value={customBranch}
                   onChange={(event) => { setCustomBranch(event.target.value); setCustomError(null); }}
                   aria-required="true"
-                  placeholder="Choose or enter a branch"
+                  placeholder="Enter branch"
                 />
-                <datalist id="custom-branch-options">
-                  {[...new Set(entries.map((entry) => entry.branch.trim()).filter(Boolean))]
-                    .sort((a, b) => a.localeCompare(b))
-                    .map((option) => <option key={option} value={option} />)}
-                </datalist>
               </label>
               <label className="field">
                 <span className="label small">STUDENT NAME</span>
