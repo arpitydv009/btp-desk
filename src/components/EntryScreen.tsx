@@ -4,7 +4,7 @@ import * as db from '../lib/db';
 import { parsePhotoIds } from '../lib/parseIds';
 import { getDeviceId } from '../lib/device';
 import { lookupStudent, refreshReferenceData, retryFailed, startSyncLoop, syncPending } from '../lib/sync';
-import type { LocalEntry, Photographer, Student } from '../lib/types';
+import type { LocalCustomEntry, LocalEntry, LocalSubmission, Photographer, Student } from '../lib/types';
 import { PendingPanel, SyncedPanel } from './Panels';
 
 function getErrorMessage(error: unknown, fallback: string): string {
@@ -31,23 +31,31 @@ export default function EntryScreen() {
   const [idsText, setIdsText] = useState('');
   const [message, setMessage] = useState<string | null>(null);
   const [showTick, setShowTick] = useState(false);
-  const [entries, setEntries] = useState<LocalEntry[]>([]);
+  const [entries, setEntries] = useState<LocalSubmission[]>([]);
   const [candidates, setCandidates] = useState<Student[]>([]);
   const [customOpen, setCustomOpen] = useState(false);
+  const [customSaving, setCustomSaving] = useState(false);
+  const [customError, setCustomError] = useState<string | null>(null);
+  const [customBranch, setCustomBranch] = useState('');
   const [customName, setCustomName] = useState('');
   const [customRoll, setCustomRoll] = useState('');
+  const [customPhotoIds, setCustomPhotoIds] = useState('');
   const [clearDialogOpen, setClearDialogOpen] = useState(false);
   const [clearingLocalEntries, setClearingLocalEntries] = useState(false);
 
   const savingRef = useRef(false);
+  const customSavingRef = useRef(false);
   const selectedStudentRef = useRef<Student | null>(null);
   const lastSubmissionRef = useRef<{ signature: string; at: number } | null>(null);
   const tickTimer = useRef<number | undefined>(undefined);
   const digitsRef = useRef<HTMLInputElement>(null);
   const idsRef = useRef<HTMLInputElement>(null);
   const branchRef = useRef<HTMLInputElement>(null);
+  const customButtonRef = useRef<HTMLButtonElement>(null);
+  const customBranchRef = useRef<HTMLInputElement>(null);
   const customNameRef = useRef<HTMLInputElement>(null);
   const customRollRef = useRef<HTMLInputElement>(null);
+  const customPhotoIdsRef = useRef<HTMLInputElement>(null);
 
   // ---- reference data: photographers and individually cached students ----
   const applyPhotographers = useCallback((list: Photographer[]) => {
@@ -81,7 +89,12 @@ export default function EntryScreen() {
   // ---- this desk's local entries, kept live ----
   const reload = useCallback(async () => {
     try {
-      setEntries(await db.listEntriesForDevice(deviceId));
+      const [normalEntries, customEntries] = await Promise.all([
+        db.listEntriesForDevice(deviceId),
+        db.listCustomEntriesForDevice(deviceId),
+      ]);
+      setEntries([...normalEntries, ...customEntries]
+        .sort((a, b) => b.created_at.localeCompare(a.created_at)));
     } catch (error) {
       setMessage(`Could not read local entries: ${getErrorMessage(error, 'database error')}`);
     }
@@ -161,81 +174,100 @@ export default function EntryScreen() {
   }
 
   function openCustom() {
-    clearStudent();
-    setDigits('');
-    setMessage(null);
+    setCustomBranch('');
     setCustomName('');
     setCustomRoll('');
+    setCustomPhotoIds('');
+    setCustomError(null);
     setCustomOpen(true);
-    requestAnimationFrame(() => customNameRef.current?.focus());
+    requestAnimationFrame(() => customBranchRef.current?.focus());
   }
 
   function closeCustom() {
+    if (customSavingRef.current) return;
     setCustomOpen(false);
-    setMessage(null);
-    requestAnimationFrame(() => digitsRef.current?.focus());
+    setCustomError(null);
+    requestAnimationFrame(() => customButtonRef.current?.focus());
   }
 
-  async function confirmCustom() {
+  async function saveCustomEntry() {
+    if (customSavingRef.current) return;
+    const branchValue = customBranch.trim();
     const name = customName.replace(/\s+/g, ' ').trim();
     const roll = customRoll.replace(/\s+/g, '').toUpperCase();
+    const photographer = photographers.find((item) => item.photographer_id === photographerId);
+
+    if (!branchValue || branchValue.length > 200) {
+      setCustomError('Enter a branch (up to 200 characters).');
+      customBranchRef.current?.focus();
+      return;
+    }
     if (!name) {
-      setMessage('Enter the name');
+      setCustomError('Enter the student name.');
+      customNameRef.current?.focus();
+      return;
+    }
+    if (name.length > 200) {
+      setCustomError('Student name must be 200 characters or fewer.');
       customNameRef.current?.focus();
       return;
     }
     if (!/^[A-Z0-9]{5,20}$/.test(roll) || !/\d{4}$/.test(roll)) {
-      setMessage('Enter a valid full roll number ending in 4 digits');
+      setCustomError('Enter a full roll number (5–20 letters or digits) ending in 4 digits.');
       customRollRef.current?.focus();
       return;
     }
-
-    try {
-      const known = (await lookupStudent(roll.slice(-4))).find((candidate) => candidate.roll_number === roll);
-      if (known) {
-        setCustomOpen(false);
-        setDigits(known.last4);
-        selectStudent(known);
-        setMessage(`${roll} is already in the roster. Selected ${known.student_name}.`);
-        return;
-      }
-    } catch (error) {
-      if (navigator.onLine) {
-        setMessage(`Could not check the roster: ${error instanceof Error ? error.message : 'lookup failed'}`);
-        return;
-      }
-    }
-
-    const customStudent: Student = {
-      student_id: crypto.randomUUID(),
-      roll_number: roll,
-      last4: roll.slice(-4),
-      student_name: name,
-      email: null,
-      branch: roll.slice(-6, -4),
-      local_only: true,
-    };
-    setCustomOpen(false);
-    selectedStudentRef.current = customStudent;
-    setDigits(customStudent.last4);
-    if (digitsRef.current) digitsRef.current.value = customStudent.last4;
-    setStudent(customStudent);
-    setBranch(customStudent.branch ?? '');
-    setMessage(null);
-    requestAnimationFrame(() => branchRef.current?.focus());
-  }
-
-  function onCustomKey(e: KeyboardEvent<HTMLInputElement>, next: 'roll' | 'confirm') {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      closeCustom();
+    if (!photographer) {
+      setCustomError('Select a photographer on the entry screen before saving.');
       return;
     }
-    if (e.key !== 'Enter') return;
-    e.preventDefault();
-    if (e.repeat) return;
-    if (next === 'roll') customRollRef.current?.focus();
-    else void confirmCustom();
+    const parsed = parsePhotoIds(customPhotoIds);
+    if (parsed.error) {
+      setCustomError(parsed.error);
+      customPhotoIdsRef.current?.focus();
+      return;
+    }
+    if (parsed.ids.some((id) => id <= 0)) {
+      setCustomError('Photo IDs must be greater than zero.');
+      customPhotoIdsRef.current?.focus();
+      return;
+    }
+
+    customSavingRef.current = true;
+    setCustomSaving(true);
+    setCustomError(null);
+    try {
+      const entry: LocalCustomEntry = {
+        entry_id: crypto.randomUUID(),
+        device_id: deviceId,
+        last4: roll.slice(-4),
+        student_name: name,
+        roll_number: roll,
+        photographer_id: photographer.photographer_id,
+        photographer_name: photographer.photographer_name,
+        branch: branchValue,
+        photo_ids: parsed.ids,
+        photo_ids_raw: customPhotoIds.trim(),
+        is_custom: true,
+        created_at: new Date().toISOString(),
+        sync_status: 'pending',
+        synced_at: null,
+        error: null,
+        attempts: 0,
+      };
+      await db.saveCustomEntryLocal(entry);
+      setCustomOpen(false);
+      setMessage('Custom entry saved locally and queued for synchronization.');
+      requestAnimationFrame(() => customButtonRef.current?.focus());
+      void syncPending(deviceId).catch((error: unknown) => {
+        setMessage(`Custom entry sync failed: ${getErrorMessage(error, 'unexpected synchronization error')}`);
+      });
+    } catch (error) {
+      setCustomError(`Could not save this entry locally: ${getErrorMessage(error, 'storage error')}`);
+    } finally {
+      customSavingRef.current = false;
+      setCustomSaving(false);
+    }
   }
 
   function onDigitsKey(e: KeyboardEvent<HTMLInputElement>) {
@@ -280,10 +312,17 @@ export default function EntryScreen() {
 
     savingRef.current = true;
     try {
+      const isCustom = selectedStudent.local_only === true;
+      const entryBranch = branch.trim() || selectedStudent.branch || '';
+      if (isCustom && !entryBranch.trim()) {
+        setMessage('Enter the branch for this custom entry');
+        branchRef.current?.focus();
+        return;
+      }
       const signature = JSON.stringify([
         selectedStudent.student_id,
         photographer.photographer_id,
-        branch.trim() || selectedStudent.branch || '',
+        entryBranch,
         parsed.ids,
       ]);
       const previousSubmission = lastSubmissionRef.current;
@@ -295,33 +334,35 @@ export default function EntryScreen() {
         return;
       }
 
-      const entry: LocalEntry = {
+      const sharedEntry = {
         entry_id: crypto.randomUUID(),
         device_id: deviceId,
-        student_id: selectedStudent.student_id,
         last4: verifiedDigits,
         student_name: selectedStudent.student_name,
         roll_number: selectedStudent.roll_number,
         photographer_id: photographer.photographer_id,
         photographer_name: photographer.photographer_name,
-        branch: branch.trim() || selectedStudent.branch || '',
+        branch: entryBranch,
         photo_ids: parsed.ids,
         photo_ids_raw: idsText.trim(),
-        is_custom: selectedStudent.local_only === true,
         created_at: new Date().toISOString(),
-        sync_status: 'pending',
+        sync_status: 'pending' as const,
         synced_at: null,
         error: null,
         attempts: 0,
       };
 
-      await db.saveEntryLocal(entry); // resolves only after the write is committed
-      lastSubmissionRef.current = { signature, at: Date.now() };
-      if (selectedStudent.local_only) {
-        void db.putStudent(selectedStudent).catch((error: unknown) => {
-          console.error('Could not cache the locally entered student.', error);
-        });
+      if (isCustom) {
+        const entry: LocalCustomEntry = { ...sharedEntry, is_custom: true };
+        await db.saveCustomEntryLocal(entry);
+      } else {
+        const entry: LocalEntry = {
+          ...sharedEntry,
+          student_id: selectedStudent.student_id,
+        };
+        await db.saveEntryLocal(entry);
       }
+      lastSubmissionRef.current = { signature, at: Date.now() };
 
       // From here on the entry is safely on this device, so (and only so) we confirm.
       setShowTick(true);
@@ -430,38 +471,6 @@ export default function EntryScreen() {
               ))}
             </div>
           )}
-          {customOpen ? (
-            <div className="custom" role="group" aria-label="Custom entry">
-              <div className="custom-head">
-                <span className="label small gold">CUSTOM ENTRY</span>
-                <button type="button" className="link" onClick={closeCustom}>Cancel (Esc)</button>
-              </div>
-              <div className="custom-grid">
-                <label className="field">
-                  <span className="label small">NAME</span>
-                  <input
-                    ref={customNameRef}
-                    className="plain"
-                    autoComplete="off"
-                    value={customName}
-                    onChange={(event) => { setCustomName(event.target.value); setMessage(null); }}
-                    onKeyDown={(event) => onCustomKey(event, 'roll')}
-                  />
-                </label>
-                <label className="field">
-                  <span className="label small">ROLL NUMBER</span>
-                  <input
-                    ref={customRollRef}
-                    className="plain mono"
-                    autoComplete="off"
-                    value={customRoll}
-                    onChange={(event) => { setCustomRoll(event.target.value); setMessage(null); }}
-                    onKeyDown={(event) => onCustomKey(event, 'confirm')}
-                  />
-                </label>
-              </div>
-            </div>
-          ) : (
           <div className="student" aria-live="polite">
             <div className="who">
               <span className="name">
@@ -489,7 +498,6 @@ export default function EntryScreen() {
               />
             </div>
           </div>
-          )}
         </div>
 
         <div className="step">
@@ -520,7 +528,7 @@ export default function EntryScreen() {
         <button type="button" className="save" onClick={() => void submit()} disabled={!photographerId}>Save ↵</button>
 
         <div>
-          <button type="button" className="ghost" onClick={openCustom}>Custom +</button>
+          <button ref={customButtonRef} type="button" className="ghost" onClick={openCustom}>Custom +</button>
         </div>
       </main>
 
@@ -536,6 +544,124 @@ export default function EntryScreen() {
             </svg>
           </div>
           <span className="tick-text">Saved</span>
+        </div>
+      )}
+      {customOpen && (
+        <div
+          className="dialog-scrim"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closeCustom();
+          }}
+        >
+          <section
+            className="custom-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="custom-entry-title"
+            aria-describedby="custom-entry-description"
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                event.preventDefault();
+                closeCustom();
+              }
+            }}
+          >
+            <header className="custom-dialog-head">
+              <div>
+                <span className="label small gold">MANUAL ENTRY</span>
+                <h2 id="custom-entry-title">Add a custom entry</h2>
+                <p id="custom-entry-description">Save an entry for a student who is not in the roster.</p>
+              </div>
+              <button
+                type="button"
+                className="dialog-close"
+                aria-label="Close custom entry form"
+                onClick={closeCustom}
+                disabled={customSaving}
+              >
+                ×
+              </button>
+            </header>
+            <form
+              className="custom-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void saveCustomEntry();
+              }}
+            >
+              <label className="field">
+                <span className="label small">BRANCH</span>
+                <input
+                  ref={customBranchRef}
+                  className="plain"
+                  list="custom-branch-options"
+                  autoComplete="off"
+                  maxLength={200}
+                  value={customBranch}
+                  onChange={(event) => { setCustomBranch(event.target.value); setCustomError(null); }}
+                  aria-required="true"
+                  placeholder="Choose or enter a branch"
+                />
+                <datalist id="custom-branch-options">
+                  {[...new Set(entries.map((entry) => entry.branch.trim()).filter(Boolean))]
+                    .sort((a, b) => a.localeCompare(b))
+                    .map((option) => <option key={option} value={option} />)}
+                </datalist>
+              </label>
+              <label className="field">
+                <span className="label small">STUDENT NAME</span>
+                <input
+                  ref={customNameRef}
+                  className="plain"
+                  autoComplete="name"
+                  maxLength={200}
+                  value={customName}
+                  onChange={(event) => { setCustomName(event.target.value); setCustomError(null); }}
+                  aria-required="true"
+                  placeholder="Full name"
+                />
+              </label>
+              <label className="field">
+                <span className="label small">ROLL NUMBER</span>
+                <input
+                  ref={customRollRef}
+                  className="plain mono"
+                  autoComplete="off"
+                  maxLength={20}
+                  value={customRoll}
+                  onChange={(event) => { setCustomRoll(event.target.value); setCustomError(null); }}
+                  aria-required="true"
+                  placeholder="Full roll number"
+                />
+              </label>
+              <label className="field">
+                <span className="label small">PHOTO IDS</span>
+                <input
+                  ref={customPhotoIdsRef}
+                  className="plain mono"
+                  autoComplete="off"
+                  maxLength={10_000}
+                  value={customPhotoIds}
+                  onChange={(event) => { setCustomPhotoIds(event.target.value); setCustomError(null); }}
+                  aria-required="true"
+                  placeholder="48-56, 60"
+                />
+                <span className="field-hint">Enter IDs separated by commas, or use ranges like 48-56.</span>
+              </label>
+              <p className="custom-photographer">
+                Photographer: <strong>{photographers.find((item) => item.photographer_id === photographerId)?.photographer_name ?? 'Not selected'}</strong>
+              </p>
+              {customError && <div className="custom-error" role="alert">{customError}</div>}
+              <div className="dialog-actions">
+                <button type="button" className="ghost" onClick={closeCustom} disabled={customSaving}>
+                  Cancel
+                </button>
+                <button type="submit" className="custom-save" disabled={customSaving}>
+                  {customSaving ? 'Saving…' : 'Save custom entry'}
+                </button>
+              </div>
+            </form>
+          </section>
         </div>
       )}
       {clearDialogOpen && (

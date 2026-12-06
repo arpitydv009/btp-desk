@@ -15,10 +15,9 @@ export interface Photographer {
   photographer_name: string;
 }
 
-export interface LocalEntry {
+export interface LocalSubmission {
   entry_id: string;
   device_id: string;
-  student_id: string;
   last4: string;
   student_name: string;
   roll_number: string;
@@ -33,4 +32,12 @@ export interface LocalEntry {
   synced_at: string | null;
   error: string | null;
   attempts: number;
+}
+
+export interface LocalEntry extends LocalSubmission {
+  student_id: string;
+}
+
+export interface LocalCustomEntry extends LocalSubmission {
+  is_custom: true;
 }

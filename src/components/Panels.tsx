@@ -1,7 +1,7 @@
-import type { LocalEntry } from '../lib/types';
+import type { LocalSubmission } from '../lib/types';
 
 /** Left panel: entries saved on this device but not yet confirmed by Supabase. */
-export function PendingPanel({ entries, onRetry }: { entries: LocalEntry[]; onRetry: () => void }) {
+export function PendingPanel({ entries, onRetry }: { entries: LocalSubmission[]; onRetry: () => void }) {
   const list = entries.filter((e) => e.sync_status !== 'synced');
   const hasFailed = list.some((e) => e.sync_status === 'failed' || e.sync_status === 'roster_required');
   return (
@@ -16,10 +16,24 @@ export function PendingPanel({ entries, onRetry }: { entries: LocalEntry[]; onRe
         <ul>
           {list.map((e) => (
             <li key={e.entry_id} title={e.error ?? undefined}>
-              <span className="roll">{e.last4}</span>
-              <span className={`chip ${e.sync_status}`}>
-                {e.sync_status === 'roster_required' ? 'Roster required' : e.sync_status === 'failed' ? 'Failed' : 'Pending'}
+              <span className="panel-entry">
+                <span className="roll">{e.last4}</span>
+                {e.is_custom && (
+                  <span className="panel-entry-details" title={`${e.student_name} · ${e.roll_number} · ${e.branch}`}>
+                    {e.student_name} · {e.roll_number} · {e.branch}
+                  </span>
+                )}
               </span>
+              <span className={`chip ${e.sync_status}`}>
+                {e.sync_status === 'roster_required'
+                  ? 'Roster required'
+                  : e.sync_status === 'failed'
+                    ? 'Failed'
+                    : 'Pending'}
+              </span>
+              {e.is_custom && e.error && (
+                <span className="panel-entry-error" role="status">{e.error}</span>
+              )}
             </li>
           ))}
         </ul>
@@ -29,7 +43,7 @@ export function PendingPanel({ entries, onRetry }: { entries: LocalEntry[]; onRe
 }
 
 /** Right panel: entries Supabase has confirmed. */
-export function SyncedPanel({ entries }: { entries: LocalEntry[] }) {
+export function SyncedPanel({ entries }: { entries: LocalSubmission[] }) {
   const list = entries.filter((e) => e.sync_status === 'synced');
   return (
     <section className="panel" aria-label="Synced entries">
@@ -40,7 +54,14 @@ export function SyncedPanel({ entries }: { entries: LocalEntry[] }) {
         <ul>
           {list.slice(0, 50).map((e) => (
             <li key={e.entry_id}>
-              <span className="roll">{e.last4}</span>
+              <span className="panel-entry">
+                <span className="roll">{e.last4}</span>
+                {e.is_custom && (
+                  <span className="panel-entry-details" title={`${e.student_name} · ${e.roll_number} · ${e.branch}`}>
+                    {e.student_name} · {e.roll_number} · {e.branch}
+                  </span>
+                )}
+              </span>
               <span className="chip synced">Synced</span>
             </li>
           ))}

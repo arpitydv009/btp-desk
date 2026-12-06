@@ -1,8 +1,8 @@
 // Local database (IndexedDB). Every submission lands here first.
-import type { LocalEntry, Photographer, Student } from './types';
+import type { LocalCustomEntry, LocalEntry, Photographer, Student } from './types';
 
 const DB_NAME = 'btp-desk';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -32,6 +32,11 @@ function open(): Promise<IDBDatabase> {
         if (!database.objectStoreNames.contains('photographers')) {
           database.createObjectStore('photographers', { keyPath: 'photographer_id' });
         }
+
+        const customEntries = database.objectStoreNames.contains('custom_entries')
+          ? transaction.objectStore('custom_entries')
+          : database.createObjectStore('custom_entries', { keyPath: 'entry_id' });
+        if (!customEntries.indexNames.contains('by_device')) customEntries.createIndex('by_device', 'device_id');
 
         if (eventOldStudentSchema((event as IDBVersionChangeEvent).oldVersion, database.version)) {
           const cursorRequest = students.openCursor();
@@ -102,11 +107,29 @@ export async function saveEntryLocal(entry: LocalEntry): Promise<void> {
   notify();
 }
 
+export async function saveCustomEntryLocal(entry: LocalCustomEntry): Promise<void> {
+  const database = await open();
+  const transaction = database.transaction('custom_entries', 'readwrite', { durability: 'strict' });
+  transaction.objectStore('custom_entries').add(entry);
+  await txDone(transaction);
+  notify();
+}
+
 export async function updateEntry(entryId: string, patch: Partial<LocalEntry>): Promise<void> {
   const database = await open();
   const transaction = database.transaction('entries', 'readwrite', { durability: 'strict' });
   const store = transaction.objectStore('entries');
   const current = await reqP(store.get(entryId)) as LocalEntry | undefined;
+  if (current) store.put({ ...current, ...patch });
+  await txDone(transaction);
+  notify();
+}
+
+export async function updateCustomEntry(entryId: string, patch: Partial<LocalCustomEntry>): Promise<void> {
+  const database = await open();
+  const transaction = database.transaction('custom_entries', 'readwrite', { durability: 'strict' });
+  const store = transaction.objectStore('custom_entries');
+  const current = await reqP(store.get(entryId)) as LocalCustomEntry | undefined;
   if (current) store.put({ ...current, ...patch });
   await txDone(transaction);
   notify();
@@ -118,19 +141,27 @@ export async function listEntriesForDevice(deviceId: string): Promise<LocalEntry
   return rows.sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
 
+export async function listCustomEntriesForDevice(deviceId: string): Promise<LocalCustomEntry[]> {
+  const database = await open();
+  const rows = await reqP(database.transaction('custom_entries').objectStore('custom_entries').index('by_device').getAll(IDBKeyRange.only(deviceId))) as LocalCustomEntry[];
+  return rows.sort((a, b) => b.created_at.localeCompare(a.created_at));
+}
+
 export async function deleteEntriesForDevice(deviceId: string): Promise<number> {
   const database = await open();
-  const transaction = database.transaction('entries', 'readwrite');
-  const index = transaction.objectStore('entries').index('by_device');
-  const request = index.openKeyCursor(IDBKeyRange.only(deviceId));
+  const transaction = database.transaction(['entries', 'custom_entries'], 'readwrite');
   let deleted = 0;
-  request.onsuccess = () => {
-    const cursor = request.result;
-    if (!cursor) return;
-    transaction.objectStore('entries').delete(cursor.primaryKey);
-    deleted += 1;
-    cursor.continue();
-  };
+  for (const storeName of ['entries', 'custom_entries']) {
+    const store = transaction.objectStore(storeName);
+    const request = store.index('by_device').openKeyCursor(IDBKeyRange.only(deviceId));
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) return;
+      store.delete(cursor.primaryKey);
+      deleted += 1;
+      cursor.continue();
+    };
+  }
   await txDone(transaction);
   notify();
   return deleted;
